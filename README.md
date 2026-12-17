@@ -1,8 +1,11 @@
-# Bubble Garden
+# Hand Games
 
-Pop soap bubbles with your hands, using a Leap Motion Controller. Both hands show
-up on screen; touch a bubble to pop it. Big bubbles burst into small ones. There
-is no timer and no way to lose.
+Small games for kids, played with your hands over a Leap Motion Controller. There
+are no timers and no way to lose.
+
+- **Bubble Garden:** touch soap bubbles to pop them. Big ones burst into small ones.
+- **Lantern Night:** each hand holds a leaf. Bounce the firefly off it to light all
+  the lanterns, and tilt your hand to aim.
 
 ## Play
 
@@ -14,11 +17,12 @@ scripts/install-driver.sh   # once; downloads 194 MB and asks for your sudo pass
 scripts/play.sh
 ```
 
-Click **Play**, then hold your hands above the device. `F` toggles full screen and
-`M` toggles sound. Without a device, the mouse pops bubbles too.
+Choose a game, click **Play**, then hold your hands above the device. `F` toggles
+full screen, `M` toggles sound and `Esc` goes back to the menu. Without a device,
+the mouse works too.
 
-Hand size, bubble count and reach are set in the `TUNING` block of
-`bubble-game/index.html`.
+Hand size, reach, speed and so on are set in the `TUNING` block of each game's
+`index.html`. Hand tracking and drawing are shared, in `shared/leap-hands.js`.
 
 ## The driver
 
@@ -38,7 +42,7 @@ rebuilds it locally with two changes:
 Leap Motion's programs themselves are not modified. Use `--build-only` to produce
 the patched package in `build/` without installing it. Do not share that file.
 
-The game reads hand positions from `leapd` over a local WebSocket,
+The games read hand positions from `leapd` over a local WebSocket,
 `ws://127.0.0.1:6437/v6.json`. Version 2.3.1 is used because it provides this.
 
 ## Troubleshooting

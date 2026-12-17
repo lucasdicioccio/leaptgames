@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hand Games</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:grid;align-content:center;justify-items:center;gap:5vh;padding:32px 20px;background:#fff3dc;color:#43285c;font-family:"Baloo 2","Nunito","Ubuntu",system-ui,sans-serif;text-align:center}
+  h1{margin:0;font-size:clamp(40px,9vh,84px);line-height:1}
+  nav{display:flex;flex-wrap:wrap;justify-content:center;gap:32px;width:100%}
+  a{flex:0 1 400px;min-width:0;overflow:hidden;border-radius:32px;background:#fff;color:inherit;text-decoration:none;box-shadow:0 8px 0 #e5cfa6;transition:transform .15s}
+  a:hover,a:focus-visible{transform:translateY(-6px)}
+  a:focus-visible{outline:5px solid #ff7f6b;outline-offset:5px}
+  svg{display:block;width:100%}
+  h2{margin:18px 20px 0;font-size:32px;line-height:1.1}
+  p{margin:6px 20px 24px;font-size:18px}
+  @media (prefers-reduced-motion:reduce){a{transition:none}}
+</style>
+</head>
+<body>
+<h1>Pick a game</h1>
+<nav>
+  <a href="bubble-game/index.html">
+    <svg viewBox="0 0 400 230" aria-hidden="true">
+      <defs><radialGradient id="b"><stop offset=".55" stop-color="#fff" stop-opacity=".1"/><stop offset=".85" stop-color="#e58be0" stop-opacity=".6"/><stop offset="1" stop-color="#7ff0d8"/></radialGradient></defs>
+      <path fill="#6fc0e4" d="M0 0h400v230H0z"/><path fill="#8fcf8a" d="M0 185q110-50 220-12t180-8v65H0z"/><path fill="#62b36b" d="M0 212q100-28 210-8t190-12v38H0z"/>
+      <g fill="url(#b)" stroke="#fff" stroke-width="2"><circle cx="120" cy="105" r="58"/><circle cx="262" cy="76" r="38"/><circle cx="322" cy="150" r="27"/><circle cx="212" cy="168" r="19"/></g>
+      <g fill="#fff"><ellipse cx="97" cy="78" rx="13" ry="7" transform="rotate(-40 97 78)"/><ellipse cx="247" cy="58" rx="9" ry="5" transform="rotate(-40 247 58)"/><ellipse cx="312" cy="138" rx="6" ry="3.500" transform="rotate(-40 312 138)"/></g>
+    </svg>
+    <h2>Bubble Garden</h2><p>Pop the soap bubbles</p>
+  </a>
+  <a href="lantern-game/index.html">
+    <svg viewBox="0 0 400 230" aria-hidden="true">
+      <defs><radialGradient id="g"><stop stop-color="#fff6b0"/><stop offset="1" stop-color="#ffe970" stop-opacity="0"/></radialGradient></defs>
+      <path fill="#2a2f66" d="M0 0h400v230H0z"/><path fill="#1d2348" d="M0 205q110-30 220-8t180-6v39H0z"/>
+      <g fill="#fff"><circle cx="40" cy="30" r="2"/><circle cx="365" cy="110" r="2.500"/><circle cx="60" cy="135" r="2"/><circle cx="330" cy="22" r="2"/></g>
+      <g stroke-width="2"><g fill="#ff8fa8" stroke="#ffd3dd"><rect x="72" y="38" width="74" height="36" rx="16"/><rect x="254" y="38" width="74" height="36" rx="16"/></g><rect x="163" y="38" width="74" height="36" rx="16" fill="#ffb45e" stroke="#ffe2bd"/><g fill="#7a5a3a" stroke="#c9a678"><rect x="117" y="84" width="74" height="36" rx="16"/><rect x="209" y="84" width="74" height="36" rx="16"/></g></g>
+      <circle cx="236" cy="150" r="34" fill="url(#g)"/><circle cx="236" cy="150" r="10" fill="#fff7a8"/>
+      <path d="M120 196q80-30 160-14-76 38-160 14z" fill="#58c98b" stroke="#c6ffd9" stroke-width="3"/>
+    </svg>
+    <h2>Lantern Night</h2><p>Bounce the firefly, light the lanterns</p>
+  </a>
+</nav>
+</body>
+</html>

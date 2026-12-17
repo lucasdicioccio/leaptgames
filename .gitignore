@@ -4,5 +4,8 @@
 !/.gitignore
 !/LICENSE
 !/README.md
+!/index.html
 !/bubble-game/
+!/lantern-game/
+!/shared/
 !/scripts/

@@ -1,0 +1,14 @@
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg, #8fd0ee);font-family:"Baloo 2","Nunito","Ubuntu",system-ui,sans-serif;color:var(--ink, #17455c)}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+body.playing{cursor:none}
+#score{position:fixed;top:20px;left:28px;font-size:clamp(40px,8vh,84px);font-weight:800;line-height:1;color:#fff;text-shadow:0 3px 0 var(--shade, #2a7fa2)}
+#hint{position:fixed;left:50%;bottom:5vh;transform:translateX(-50%);padding:12px 24px;border-radius:99px;background:#ffffffe0;color:#17455c;font-size:20px;font-weight:600;text-align:center;opacity:0;transition:opacity .4s;pointer-events:none}
+#hint.on{opacity:1}
+#start{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center;padding:20px}
+#start h1{margin:0;font-size:clamp(48px,13vh,130px);line-height:1;color:#fff;text-shadow:0 5px 0 var(--shade, #2a7fa2)}
+#start p{margin:0;font-size:22px;font-weight:600}
+#start button{font-family:inherit;font-size:30px;font-weight:800;line-height:1;padding:20px 48px;border:0;border-radius:99px;background:#ff7f6b;color:#4a1309;box-shadow:0 6px 0 #c9503e;cursor:pointer}
+#start button:active{transform:translateY(4px);box-shadow:0 2px 0 #c9503e}
+#start button:focus-visible{outline:4px solid #fff;outline-offset:4px}
+#start small{font-size:15px}
+[hidden]{display:none!important}

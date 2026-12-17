@@ -4,22 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bubble Garden</title>
-<style>
-  html,body{margin:0;height:100%;overflow:hidden;background:#8fd0ee;font-family:"Baloo 2","Nunito","Ubuntu",system-ui,sans-serif;color:#17455c}
-  canvas{position:fixed;inset:0;width:100%;height:100%}
-  body.playing{cursor:none}
-  #score{position:fixed;top:20px;left:28px;font-size:clamp(40px,8vh,84px);font-weight:800;line-height:1;color:#fff;text-shadow:0 3px 0 #2a7fa2}
-  #hint{position:fixed;left:50%;bottom:5vh;transform:translateX(-50%);padding:12px 24px;border-radius:99px;background:#ffffffe0;font-size:20px;font-weight:600;text-align:center;opacity:0;transition:opacity .4s;pointer-events:none}
-  #hint.on{opacity:1}
-  #start{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center;padding:20px}
-  #start h1{margin:0;font-size:clamp(48px,13vh,130px);line-height:1;color:#fff;text-shadow:0 5px 0 #2a7fa2}
-  #start p{margin:0;font-size:22px;font-weight:600}
-  #start button{font-family:inherit;font-size:30px;font-weight:800;line-height:1;padding:20px 48px;border:0;border-radius:99px;background:#ff7f6b;color:#4a1309;box-shadow:0 6px 0 #c9503e;cursor:pointer}
-  #start button:active{transform:translateY(4px);box-shadow:0 2px 0 #c9503e}
-  #start button:focus-visible{outline:4px solid #fff;outline-offset:4px}
-  #start small{font-size:15px}
-  [hidden]{display:none!important}
-</style>
+<link rel="stylesheet" href="../shared/style.css">
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -29,12 +14,11 @@
   <h1>Bubble Garden</h1>
   <p>Wave your hands above the Leap Motion and pop the bubbles!</p>
   <button id="go">Play</button>
-  <small>F: full screen &nbsp; M: sound on/off &nbsp; No device? The mouse works too.</small>
+  <small>F: full screen &nbsp; M: sound on/off &nbsp; Esc: all games &nbsp; No device? The mouse works too.</small>
 </div>
+<script src="../shared/leap-hands.js"></script>
 <script>
 'use strict';
-// World units are millimetres. The screen is always VIEW_H mm tall, y pointing up.
-const VIEW_H = 320, CAM = 520;
 const TUNING = {
   bubblesPerArea: 1 / 11000,  // one bubble per this many mm² of screen
   minR: 13, maxR: 42,         // bubble radius
@@ -44,19 +28,9 @@ const TUNING = {
   tilt: 50 * Math.PI / 180,   // look down on the hands, since they are usually held palm-down
   restY: 215, gainY: 1.2,     // palm height shown mid-screen, and vertical gain
 };
-const $ = id => document.getElementById(id);
-const canvas = $('c'), ctx = canvas.getContext('2d');
-const rand = (a, b) => a + Math.random() * (b - a);
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-let W = 0, H = 0, M = 1, viewW = 0, background;
-
-function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
-
+let background;
 function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, 2);
-  W = canvas.width = Math.max(1, Math.round(innerWidth * dpr));
-  H = canvas.height = Math.max(1, Math.round(innerHeight * dpr));
-  M = H / VIEW_H; viewW = W / M;
+  fitCanvas();
   background = makeCanvas(W, H);
   const g = background.getContext('2d');
   const sky = g.createLinearGradient(0, 0, 0, H);
@@ -74,7 +48,6 @@ function resize() {
   }
 }
 addEventListener('resize', resize); resize();
-const sx = x => W / 2 + x * M, sy = y => H - y * M;
 
 // ---------- Bubbles ----------
 const filmSprites = [0, 70, 150, 230].map(hue => {
@@ -154,50 +127,6 @@ function drawDrops() {
   ctx.globalAlpha = 1;
 }
 
-// ---------- Hands ----------
-// Leap protocol v6: "hands" holds palms; "pointables" holds fingers linked by handId, type 0 (thumb) to 4 (pinky).
-const hands = new Map();
-const JOINTS = ['carpPosition', 'mcpPosition', 'pipPosition', 'dipPosition', 'btipPosition'];
-let lastHandAt = 0;
-
-function onFrame(f) {
-  if (!f.hands) return;
-  const now = performance.now();
-  for (const h of f.hands) {
-    const fingers = [];
-    for (const p of f.pointables || []) if (p.handId === h.id && !p.tool) fingers[p.type] = JOINTS.map(j => p[j]);
-    if ([0, 1, 2, 3, 4].some(i => !fingers[i] || fingers[i].some(q => !q))) continue;
-    const pts = [h.palmPosition, h.wrist, h.elbow, ...fingers.flat()].map(q => q.slice());
-    const hand = hands.get(h.id);
-    if (hand) { hand.target = pts; hand.seen = now; }
-    else hands.set(h.id, { target: pts, cur: pts.map(q => q.slice()), seen: now, left: h.type === 'left', vx: 0, vy: 0 });
-    lastHandAt = now;
-  }
-}
-function updateHands(dt, now) {
-  const k = 1 - Math.exp(-dt * 32);   // smooths the device's frame rate up to the display's
-  for (const [id, h] of hands) {
-    if (now - h.seen > 250) { hands.delete(id); continue; }
-    h.cur.forEach((q, i) => { for (let a = 0; a < 3; a++) q[a] += (h.target[i][a] - q[a]) * k; });
-    const palm = h.cur[0];
-    // The palm's travel is stretched to cover the screen; the hand's own shape is not.
-    const px = palm[0] * (viewW / 2) / TUNING.reachX, py = (palm[1] - TUNING.restY) * TUNING.gainY + VIEW_H / 2;
-    if (h.p) { h.vx += ((px - h.px) / dt - h.vx) * .3; h.vy += ((py - h.py) / dt - h.vy) * .3; }
-    h.px = px; h.py = py; h.prev = h.p;
-    const sin = Math.sin(TUNING.tilt), cos = Math.cos(TUNING.tilt);
-    h.p = h.cur.map(q => {
-      const dy = q[1] - palm[1], dz = q[2] - palm[2];
-      const z = palm[2] + dz * cos + dy * sin, s = TUNING.handScale * CAM / (CAM - clamp(z, -250, 220));
-      return { x: px + (q[0] - palm[0]) * s, y: py + (dy * cos - dz * sin) * s, z, s };
-    });
-  }
-}
-const joint = (h, finger, j) => h.p[3 + finger * 5 + j];
-
-function segDist(x, y, a, b) {
-  const dx = b.x - a.x, dy = b.y - a.y, t = clamp(((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1);
-  return Math.hypot(x - a.x - dx * t, y - a.y - dy * t);
-}
 // Depth is ignored on purpose: whatever looks touched on screen pops.
 function touches(h, b) {
   if (Math.hypot(b.x - h.px, b.y - h.py) < b.r + 30 * h.p[0].s) return true;
@@ -208,36 +137,6 @@ function touches(h, b) {
   }
   return false;
 }
-function strokePath(pts, width, color) {
-  ctx.strokeStyle = color; ctx.lineWidth = width * M; ctx.beginPath();
-  pts.forEach((p, i) => i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y)));
-  ctx.stroke();
-}
-function drawHand(h) {
-  const [fill, line, light] = h.left ? ['#ff9a76', '#a8432c', '#ffd0bb'] : ['#ffd35c', '#9a6a10', '#fff0b8'];
-  ctx.lineCap = ctx.lineJoin = 'round';
-  const wrist = h.p[1], elbow = h.p[2], s = h.p[0].s;
-  const cuff = { x: wrist.x + (elbow.x - wrist.x) * .35, y: wrist.y + (elbow.y - wrist.y) * .35 };
-  strokePath([wrist, cuff], 50 * s, '#2a6f93'); strokePath([wrist, cuff], 45 * s, '#4aa3cf');
-  const palm = [joint(h, 0, 1), joint(h, 1, 1), joint(h, 2, 1), joint(h, 3, 1), joint(h, 4, 1), joint(h, 4, 0)];
-  const drawPalm = (w, col) => {
-    ctx.fillStyle = ctx.strokeStyle = col; ctx.lineWidth = w * M; ctx.beginPath();
-    palm.forEach((p, i) => i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y)));
-    ctx.closePath(); ctx.fill(); ctx.stroke();
-  };
-  const fingers = [0, 1, 2, 3, 4].map(f => [1, 2, 3, 4].map(j => joint(h, f, j)));
-  const width = f => (f[3].s * (f === fingers[0] ? 20 : f === fingers[4] ? 15 : 18));
-  fingers.sort((a, b) => a[3].z - b[3].z);   // nearest finger last
-  for (const f of fingers) strokePath(f, width(f) + 5 * s, line);
-  drawPalm(23 * s, line); drawPalm(18 * s, fill);
-  for (const f of fingers) {
-    strokePath(f.slice(1), width(f) + 5 * s, line); strokePath(f, width(f), fill);
-    strokePath(f.slice(1), width(f) * .22, light);
-    ctx.fillStyle = light;
-    ctx.beginPath(); ctx.arc(sx(f[3].x), sy(f[3].y), width(f) * .3 * M, 0, 7); ctx.fill();
-  }
-}
-
 // ---------- Mouse fallback ----------
 const mouse = { x: 0, y: 0, at: -1e9 };
 addEventListener('pointermove', e => {
@@ -249,14 +148,6 @@ addEventListener('pointermove', e => {
 });
 
 // ---------- Sound ----------
-let audio, muted = false, noise;
-function startAudio() {
-  if (audio) return audio.resume();
-  audio = new AudioContext();
-  noise = audio.createBuffer(1, audio.sampleRate * .05, audio.sampleRate);
-  const d = noise.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3;
-}
 function popSound(r) {
   if (!audio || muted) return;
   const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain(), n = audio.createBufferSource(), ng = audio.createGain();
@@ -267,18 +158,6 @@ function popSound(r) {
   o.connect(g).connect(audio.destination); n.connect(ng).connect(audio.destination);
   o.start(t); o.stop(t + .11); n.start(t);
 }
-
-// ---------- Leap connection ----------
-let socket, connected = false;
-const sendFocus = () => { if (connected) socket.send(JSON.stringify({ focused: !document.hidden })); };
-function connect() {
-  socket = new WebSocket('ws://127.0.0.1:6437/v6.json');
-  socket.onopen = () => { connected = true; sendFocus(); };
-  socket.onmessage = e => onFrame(JSON.parse(e.data));
-  socket.onclose = () => { connected = false; setTimeout(connect, 2000); };
-}
-document.addEventListener('visibilitychange', sendFocus);
-connect();
 
 // ---------- Main loop ----------
 let last = performance.now();
@@ -298,23 +177,13 @@ function tick(now) {
     ctx.fillStyle = '#ffd35c'; ctx.strokeStyle = '#9a6a10'; ctx.lineWidth = 2 * M;
     ctx.beginPath(); ctx.arc(sx(mouse.x), sy(mouse.y), 6 * M, 0, 7); ctx.fill(); ctx.stroke();
   }
-  const idle = playing && !mouseActive && now - lastHandAt > 3000;
-  $('hint').classList.toggle('on', idle);
-  if (idle) $('hint').textContent = connected ? 'Hold your hands above the Leap Motion' : 'Leap Motion service not found. Is leapd running?';
+  if (playing) updateHint(now, mouseActive);
   requestAnimationFrame(tick);
 }
 for (let i = 0; i < 10; i++) addBubble({ y: rand(20, VIEW_H) });
 requestAnimationFrame(tick);
 
-$('go').onclick = () => {
-  startAudio(); playing = true; lastHandAt = performance.now();
-  $('start').hidden = true; $('score').hidden = false; document.body.classList.add('playing');
-};
-addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === 'm') muted = !muted;
-  if (e.key === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
-});
+onPlay(() => { playing = true; });
 </script>
 </body>
 </html>

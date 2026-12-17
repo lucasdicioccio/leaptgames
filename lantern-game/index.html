@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lantern Night</title>
+<link rel="stylesheet" href="../shared/style.css">
+<style>:root{--bg:#141a3c;--ink:#dfe6ff;--shade:#5b4bb0}</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="score" hidden>0</div>
+<div id="hint" role="status"></div>
+<div id="start">
+  <h1>Lantern Night</h1>
+  <p>Bounce the firefly off your leaves to light every lantern. Tilt your hand to aim!</p>
+  <button id="go">Play</button>
+  <small>F: full screen &nbsp; M: sound on/off &nbsp; Esc: all games &nbsp; No device? The mouse works too.</small>
+</div>
+<script src="../shared/leap-hands.js"></script>
+<script>
+'use strict';
+const TUNING = {
+  speed: 150, maxSpeed: 230,  // firefly speed (mm/s): at the start, and after many levels
+  leafWidth: 96,              // width of the leaf each hand holds
+  maxTilt: 35 * Math.PI / 180,
+  handScale: .5,              // size of the hands on screen
+  reachX: 130,                // palm this far sideways (mm) touches the screen edge
+  tilt: 50 * Math.PI / 180,   // look down on the hands, since they are usually held palm-down
+  restY: 360, gainY: .5,      // keeps the hands in the lower part of the screen
+};
+// o: lantern, O: sturdy lantern (two touches), *: lantern hiding another firefly
+const LEVELS = [
+  ['..ooooo..',
+   '.ooo*ooo.',
+   '..ooooo..'],
+  ['o...o...o',
+   'oo.ooo.oo',
+   '.ooo*ooo.',
+   '..o...o..'],
+  ['.oo...oo.',
+   'oooo.oooo',
+   '.ooo*ooo.',
+   '..ooooo..',
+   '....O....'],
+  ['O..ooo..O',
+   '.o.o*o.o.',
+   '..o.o.o..',
+   '.o.ooo.o.',
+   'O...*...O'],
+];
+const BALL_R = 6, LEAF_R = 5, TOP = 12;
+const HUES = [345, 20, 45, 165, 275];
+// Major pentatonic, so any run of bounces sounds like a tune.
+const note = i => 262 * 2 ** (Math.floor(i / 5) + [0, 2, 4, 7, 9][i % 5] / 12);
+
+let background, playing = false, level = 0, lit = 0, combo = 0, nextLevelIn = 0;
+let lanterns = [], flies = [], sparks = [], stars = [];
+
+function resize() {
+  fitCanvas();
+  background = makeCanvas(W, H);
+  const g = background.getContext('2d'), sky = g.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#141a3c'); sky.addColorStop(.7, '#3b3f7f'); sky.addColorStop(1, '#7a5c93');
+  g.fillStyle = sky; g.fillRect(0, 0, W, H);
+  for (const [base, amp, freq, col] of [[.86, .05, 2.6, '#2a2f5e'], [.93, .03, 4.1, '#1d2348']]) {
+    g.fillStyle = col; g.beginPath(); g.moveTo(0, H);
+    for (let i = 0; i <= 80; i++) g.lineTo(W * i / 80, H * (base - amp * Math.sin(i / 80 * freq * Math.PI + freq)));
+    g.lineTo(W, H); g.fill();
+  }
+  g.strokeStyle = '#141938'; g.lineCap = 'round'; g.lineWidth = M * 1.6;
+  for (let x = 0; x < W; x += M * 5) {
+    const h = rand(6, 15) * M;
+    g.beginPath(); g.moveTo(x, H); g.quadraticCurveTo(x, H - h * .6, x + rand(-4, 4) * M, H - h); g.stroke();
+  }
+  lanterns.forEach(placeLantern);
+}
+
+// ---------- Lanterns ----------
+function placeLantern(l) {
+  const cw = Math.min(54, viewW * .94 / 9);
+  l.w = cw * .8; l.h = 21;
+  l.x = (l.col - 4) * cw; l.y = VIEW_H - 30 - l.row * 27;
+}
+function buildLevel() {
+  lanterns = [];
+  LEVELS[level % LEVELS.length].forEach((line, row) => [...line].forEach((ch, col) => {
+    if (ch === '.') return;
+    const l = { row, col, hits: ch === 'O' ? 2 : 1, sturdy: ch === 'O', extra: ch === '*', hue: HUES[row % HUES.length], lit: 0, age: -row * .12 - col * .04, bump: 0 };
+    placeLantern(l); lanterns.push(l);
+  }));
+}
+function hitLantern(l, fly) {
+  l.bump = 1; combo++;
+  tone(note(Math.min(combo + 2, 19)), .35, .16);
+  if (--l.hits > 0) return;
+  l.lit = .001; l.vx = rand(-8, 8);
+  $('score').textContent = ++lit;
+  for (let i = 0; i < 12; i++) spark(l.x, l.y, l.hue, 90);
+  if (stars.length < 250) stars.push({ x: Math.random(), y: Math.random() * .75, r: rand(.5, 1.3), t: rand(0, 7), age: -1.5 });
+  if (l.extra && flies.length < 4) flies.push(newFly(l.x, l.y, 'fly', rand(-.6, .6)));
+  if (!lanterns.some(o => !o.lit)) {
+    nextLevelIn = 3;
+    [0, 2, 4, 5, 7, 9].forEach((n, i) => tone(note(n + 5), .5, .14, i * .11));
+  }
+}
+function drawLantern(l, now) {
+  if (l.age < 0) return;
+  const grow = Math.min(1, l.age * 3), glow = l.lit ? 1 : l.sturdy && l.hits === 1 ? .45 : 0;
+  ctx.save();
+  ctx.globalAlpha = grow;
+  ctx.translate(sx(l.x), sy(l.y)); ctx.rotate(Math.sin(now / 900 + l.col + l.row) * .05 + Math.sin(l.bump * 12) * l.bump * .15);
+  ctx.scale(M * grow, M * grow);
+  const w = l.w / 2, h = l.h / 2;
+  if (glow) {
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, w * 2);
+    g.addColorStop(0, `hsla(${l.hue},100%,70%,${.6 * glow})`); g.addColorStop(1, `hsla(${l.hue},100%,60%,0)`);
+    ctx.fillStyle = g; ctx.fillRect(-w * 2, -w * 2, w * 4, w * 4);
+  }
+  ctx.beginPath(); ctx.roundRect(-w, -h, w * 2, h * 2, h * .85);
+  ctx.fillStyle = `hsl(${l.hue},${45 + 50 * glow}%,${42 + 26 * glow}%)`; ctx.fill();
+  ctx.lineWidth = l.sturdy ? 2.2 : 1; ctx.strokeStyle = l.sturdy ? '#ffe9b0' : `hsl(${l.hue},60%,${68 + 20 * glow}%)`; ctx.stroke();
+  ctx.lineWidth = .7; ctx.strokeStyle = '#ffffff50';
+  for (const k of [.35, .72]) { ctx.beginPath(); ctx.ellipse(0, 0, w * k, h, 0, 0, 7); ctx.stroke(); }
+  ctx.fillStyle = '#2a1f3f'; ctx.fillRect(-w * .35, -h - 1.5, w * .7, 3); ctx.fillRect(-w * .35, h - 1.5, w * .7, 3);
+  if (l.extra && !l.lit) { ctx.fillStyle = '#fff3a0'; ctx.beginPath(); ctx.arc(Math.sin(now / 300) * w * .4, Math.cos(now / 410) * h * .4, 2.4, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
+
+// ---------- Leaves (one per hand, or one on the mouse) ----------
+const mouse = { x: 0, y: 60, at: -1e9, angle: 0 };
+addEventListener('pointermove', e => Object.assign(mouse, {
+  x: (e.clientX / innerWidth - .5) * viewW, y: (1 - e.clientY / innerHeight) * VIEW_H, at: performance.now() }));
+
+function leafFrom(owner, x, y, angle) {
+  const half = TUNING.leafWidth / 2;
+  owner.oldLeaf = owner.leaf;
+  owner.leaf = { x: clamp(x, -viewW / 2 + half * .6, viewW / 2 - half * .6), y: clamp(y, 18, 165), angle };
+  return owner;
+}
+function currentLeaves(dt) {
+  const k = 1 - Math.exp(-dt * 14);
+  if (hands.size) return [...hands.values()].map(h => {
+    const a = h.cur[3 + 5 + 1], b = h.cur[3 + 20 + 1];   // index and pinky knuckles show how the hand rolls
+    const roll = Math.atan2((b[1] - a[1]) * Math.sign(b[0] - a[0]), Math.abs(b[0] - a[0]));
+    h.roll = (h.roll || 0) + (clamp(roll * .8, -TUNING.maxTilt, TUNING.maxTilt) - (h.roll || 0)) * k;
+    return leafFrom(h, h.px, h.py + 14, h.roll);
+  });
+  return performance.now() - mouse.at < 20000 ? [leafFrom(mouse, mouse.x, mouse.y, 0)] : [];
+}
+function drawLeaf({ x, y, angle }) {
+  const w = TUNING.leafWidth / 2 * M;
+  ctx.save(); ctx.translate(sx(x), sy(y)); ctx.rotate(-angle);
+  ctx.beginPath(); ctx.moveTo(-w, 0); ctx.quadraticCurveTo(0, -11 * M, w, 0); ctx.quadraticCurveTo(0, 14 * M, -w, 0);
+  ctx.fillStyle = '#58c98b'; ctx.fill(); ctx.lineWidth = 1.6 * M; ctx.strokeStyle = '#c6ffd9'; ctx.lineJoin = 'round'; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-w * .9, 0); ctx.lineTo(w * .9, 0); ctx.lineWidth = M; ctx.strokeStyle = '#2b8058'; ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- Fireflies ----------
+// state: 'wait' hovers until a leaf is ready, 'fly' bounces around, 'rest' has landed in the grass
+function newFly(x, y, state = 'wait', angle = 0) {
+  return { x, y, state, vx: Math.sin(angle) * speed(), vy: -Math.cos(angle) * speed(), t: 0, trail: [] };
+}
+const speed = () => Math.min(TUNING.maxSpeed, TUNING.speed + level * 12);
+
+function aim(f, angle, v = speed()) { f.vx = Math.sin(angle) * v; f.vy = Math.cos(angle) * v; }
+
+function bounceOnLeaf(f, owner, oldX, oldY) {
+  const p = owner.leaf, o = owner.oldLeaf || p, half = TUNING.leafWidth / 2 + BALL_R * .7;
+  // Compare sides in the leaf's own frame, before and after, so quick hands can't pass through the firefly.
+  const side = (x, y, l) => -(x - l.x) * Math.sin(l.angle) + (y - l.y) * Math.cos(l.angle);
+  const along = (f.x - p.x) * Math.cos(p.angle) + (f.y - p.y) * Math.sin(p.angle);
+  const before = side(oldX, oldY, o), after = side(f.x, f.y, p), reach = BALL_R + LEAF_R;
+  if (before < 0 || after > reach || Math.abs(along) > half) return false;
+  const nx = -Math.sin(p.angle), ny = Math.cos(p.angle), into = f.vx * nx + f.vy * ny;
+  const rx = into < 0 ? f.vx - 2 * into * nx : f.vx, ry = into < 0 ? f.vy - 2 * into * ny : f.vy;
+  aim(f, clamp(Math.atan2(rx, Math.max(ry, 1)) * .7 + along / half * .6, -1.05, 1.05));
+  f.x += nx * (reach - after); f.y += ny * (reach - after);
+  combo = 0;
+  tone(note(0), .18, .2); tone(note(2), .15, .08);
+  for (let i = 0; i < 5; i++) spark(f.x, f.y - BALL_R, 130, 50);
+  return true;
+}
+function bounceOnLantern(f) {
+  for (const l of lanterns) {
+    if (l.lit || l.age < .3) continue;
+    const dx = f.x - clamp(f.x, l.x - l.w / 2, l.x + l.w / 2), dy = f.y - clamp(f.y, l.y - l.h / 2, l.y + l.h / 2);
+    if (dx * dx + dy * dy > BALL_R * BALL_R) continue;
+    // Leave through the nearest face.
+    const ox = l.w / 2 + BALL_R - Math.abs(f.x - l.x), oy = l.h / 2 + BALL_R - Math.abs(f.y - l.y);
+    if (ox < oy) { const s = Math.sign(f.x - l.x) || 1; f.vx = s * Math.abs(f.vx); f.x += s * ox; }
+    else { const s = Math.sign(f.y - l.y) || 1; f.vy = s * Math.abs(f.vy); f.y += s * oy; }
+    hitLantern(l, f);
+    return;
+  }
+}
+function updateFly(f, dt, leaves) {
+  f.t += dt;
+  if (f.state === 'rest') {
+    if (f.t > 1) { f.state = 'wait'; f.t = 0; }
+    return;
+  }
+  if (f.state === 'wait') {
+    f.x += (Math.sin(f.t * 1.7) * 25 - f.x) * dt * 2; f.y += (150 + Math.sin(f.t * 3) * 6 - f.y) * dt * 2.5;
+    if (playing && f.t > 1.6 && leaves.length && !nextLevelIn) {
+      const near = leaves.reduce((a, b) => Math.abs(a.leaf.x - f.x) < Math.abs(b.leaf.x - f.x) ? a : b).leaf;
+      const a = clamp(Math.atan2(near.x - f.x, Math.max(30, f.y - near.y)), -.8, .8), v = speed() * .6;
+      f.state = 'fly'; f.vx = Math.sin(a) * v; f.vy = -Math.cos(a) * v;
+    }
+    return;
+  }
+  const left = lanterns.filter(l => !l.lit);
+  if (f.vy > 0 && left.length && left.length <= 4) {   // the last few are hard to hit: steer towards one
+    const l = left.reduce((a, b) => Math.abs(a.x - f.x) < Math.abs(b.x - f.x) ? a : b);
+    f.vx += clamp((l.x - f.x) * 2, -90, 90) * dt * 2;
+  }
+  const v = Math.hypot(f.vx, f.vy), minVy = v * .35;   // never drift sideways forever
+  if (Math.abs(f.vy) < minVy) f.vy = (f.vy < 0 ? -1 : 1) * minVy;
+  const oldX = f.x, oldY = f.y;
+  f.x += f.vx * dt; f.y += f.vy * dt;
+  const edge = viewW / 2 - BALL_R;
+  if (Math.abs(f.x) > edge) { const s = Math.sign(f.x); f.x = s * edge; f.vx = -s * Math.abs(f.vx); tone(note(1), .08, .05); }
+  if (f.y > VIEW_H - TOP) { f.y = VIEW_H - TOP; f.vy = -Math.abs(f.vy); tone(note(1), .08, .05); }
+  for (const o of leaves) if (bounceOnLeaf(f, o, oldX, oldY)) break;
+  bounceOnLantern(f);
+  if (f.y < 8) {
+    combo = 0; tone(150, .3, .1);
+    if (flies.filter(o => !o.gone).length > 1) f.gone = true;   // spare fireflies just settle down
+    else { f.state = 'rest'; f.t = 0; f.y = 8; }
+  }
+}
+function drawFly(f, now) {
+  f.trail.unshift({ x: f.x, y: f.y }); f.trail.length = Math.min(f.trail.length, 14);
+  f.trail.forEach((p, i) => {
+    ctx.fillStyle = `rgba(255,240,140,${.28 * (1 - i / 14)})`;
+    ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), BALL_R * M * (1 - i / 16), 0, 7); ctx.fill();
+  });
+  const x = sx(f.x), y = sy(f.y), r = BALL_R * M, R = r * (3.4 + Math.sin(now / 160) * .4);
+  const g = ctx.createRadialGradient(x, y, 0, x, y, R);
+  g.addColorStop(0, '#fff6b0cc'); g.addColorStop(1, '#ffe97000');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.fill();
+  const flap = Math.sin(now / 28) * .35;
+  ctx.fillStyle = '#e8f4ffb0';
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(x + s * r * .8, y - r * .8, r * .95, r * .45, s * (-.6 + flap), 0, 7); ctx.fill(); }
+  ctx.fillStyle = '#fff7a8'; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  ctx.fillStyle = '#4a3510';
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(x + s * r * .35, y - r * .1, r * .14, 0, 7); ctx.fill(); }
+  ctx.strokeStyle = '#4a3510'; ctx.lineWidth = r * .12; ctx.beginPath(); ctx.arc(x, y + r * .1, r * .35, .3, Math.PI - .3); ctx.stroke();
+}
+
+// ---------- Effects ----------
+function spark(x, y, hue, v) {
+  const a = rand(0, 7);
+  sparks.push({ x, y, vx: Math.cos(a) * rand(.3, 1) * v, vy: Math.sin(a) * rand(.3, 1) * v, hue, life: rand(.4, .9), r: rand(.8, 2) });
+}
+function tone(freq, length, volume, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.currentTime + delay, o = audio.createOscillator(), g = audio.createGain();
+  o.type = 'triangle'; o.frequency.value = freq;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(volume, t + .008); g.gain.exponentialRampToValueAtTime(.001, t + length);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + length + .02);
+}
+
+// ---------- Main loop ----------
+let last = performance.now();
+function tick(now) {
+  const dt = clamp((now - last) / 1000, .001, .05); last = now;
+  updateHands(dt, now);
+  const leaves = currentLeaves(dt);
+  for (const f of [...flies]) updateFly(f, dt, leaves);
+  flies = flies.filter(f => !f.gone);
+  for (const l of lanterns) {
+    l.age += dt; l.bump = Math.max(0, l.bump - dt * 2.5);
+    if (l.lit) { l.lit += dt; l.y += Math.min(70, l.lit * 45) * dt; l.x += l.vx * dt; }
+  }
+  // Lit lanterns stay in the list until they float off the top, so the level is only rebuilt after that.
+  if (nextLevelIn && (nextLevelIn -= dt) <= 0) {
+    nextLevelIn = 0; level++; buildLevel();
+    flies = [newFly(flies[0].x, flies[0].y)];
+  }
+  for (const s of sparks) { s.life -= dt; s.vy -= 60 * dt; s.x += s.vx * dt; s.y += s.vy * dt; }
+  sparks = sparks.filter(s => s.life > 0);
+
+  ctx.drawImage(background, 0, 0);
+  ctx.fillStyle = '#fff';
+  for (const s of stars) {
+    s.age += dt; if (s.age < 0) continue;
+    ctx.globalAlpha = Math.min(1, s.age) * (.6 + .4 * Math.sin(now / 700 + s.t));
+    ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r * M * (1 + 3 * Math.max(0, .5 - s.age)), 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  for (const l of lanterns) if (l.y < VIEW_H + 40) drawLantern(l, now);
+  for (const h of hands.values()) drawHand(h);
+  if (playing) for (const o of leaves) drawLeaf(o.leaf);
+  for (const f of flies) drawFly(f, now);
+  for (const s of sparks) {
+    ctx.globalAlpha = Math.min(1, s.life * 3); ctx.fillStyle = `hsl(${s.hue},100%,78%)`;
+    ctx.beginPath(); ctx.arc(sx(s.x), sy(s.y), s.r * M, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  if (playing) updateHint(now, now - mouse.at < 3000);
+  requestAnimationFrame(tick);
+}
+addEventListener('resize', resize); resize();
+for (let i = 0; i < 25; i++) stars.push({ x: Math.random(), y: Math.random() * .75, r: rand(.4, 1), t: rand(0, 7), age: 1 });
+flies.push(newFly(0, 150));
+requestAnimationFrame(tick);
+onPlay(() => { playing = true; flies[0].t = 0; buildLevel(); });
+</script>
+</body>
+</html>
