@@ -56,3 +56,9 @@ The game reads hand positions from `leapd` over a local WebSocket,
 sudo systemctl disable --now leapd
 sudo apt-get remove leap
 ```
+
+## License
+
+Copyright 2026 Lucas DiCioccio. Licensed under the [Apache License 2.0](LICENSE).
+This covers the files in this repository only, not the Leap Motion software that
+the install script downloads.

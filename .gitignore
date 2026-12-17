@@ -2,6 +2,7 @@
 # proprietary SDK and drivers, which must not be republished.
 /*
 !/.gitignore
+!/LICENSE
 !/README.md
 !/bubble-game/
 !/scripts/
