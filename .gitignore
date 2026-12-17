@@ -1,0 +1,7 @@
+# Ignore everything by default: this folder also holds Leap Motion's
+# proprietary SDK and drivers, which must not be republished.
+/*
+!/.gitignore
+!/README.md
+!/bubble-game/
+!/scripts/

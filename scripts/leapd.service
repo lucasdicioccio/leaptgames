@@ -1,0 +1,11 @@
+[Unit]
+Description=Leap Motion Daemon
+
+[Service]
+ExecStart=/usr/sbin/leapd
+Restart=on-failure
+# leapd ignores SIGTERM; don't hold up shutdown for the default 90s.
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

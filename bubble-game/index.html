@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bubble Garden</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#8fd0ee;font-family:"Baloo 2","Nunito","Ubuntu",system-ui,sans-serif;color:#17455c}
+  canvas{position:fixed;inset:0;width:100%;height:100%}
+  body.playing{cursor:none}
+  #score{position:fixed;top:20px;left:28px;font-size:clamp(40px,8vh,84px);font-weight:800;line-height:1;color:#fff;text-shadow:0 3px 0 #2a7fa2}
+  #hint{position:fixed;left:50%;bottom:5vh;transform:translateX(-50%);padding:12px 24px;border-radius:99px;background:#ffffffe0;font-size:20px;font-weight:600;text-align:center;opacity:0;transition:opacity .4s;pointer-events:none}
+  #hint.on{opacity:1}
+  #start{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center;padding:20px}
+  #start h1{margin:0;font-size:clamp(48px,13vh,130px);line-height:1;color:#fff;text-shadow:0 5px 0 #2a7fa2}
+  #start p{margin:0;font-size:22px;font-weight:600}
+  #start button{font-family:inherit;font-size:30px;font-weight:800;line-height:1;padding:20px 48px;border:0;border-radius:99px;background:#ff7f6b;color:#4a1309;box-shadow:0 6px 0 #c9503e;cursor:pointer}
+  #start button:active{transform:translateY(4px);box-shadow:0 2px 0 #c9503e}
+  #start button:focus-visible{outline:4px solid #fff;outline-offset:4px}
+  #start small{font-size:15px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="score" hidden>0</div>
+<div id="hint" role="status"></div>
+<div id="start">
+  <h1>Bubble Garden</h1>
+  <p>Wave your hands above the Leap Motion and pop the bubbles!</p>
+  <button id="go">Play</button>
+  <small>F: full screen &nbsp; M: sound on/off &nbsp; No device? The mouse works too.</small>
+</div>
+<script>
+'use strict';
+// World units are millimetres. The screen is always VIEW_H mm tall, y pointing up.
+const VIEW_H = 320, CAM = 520;
+const TUNING = {
+  bubblesPerArea: 1 / 11000,  // one bubble per this many mm² of screen
+  minR: 13, maxR: 42,         // bubble radius
+  splitR: 33,                 // bubbles bigger than this burst into small ones
+  handScale: .62,             // size of the hands on screen (1 = same scale as the bubbles)
+  reachX: 150,                // palm this far sideways (mm) touches the screen edge
+  tilt: 50 * Math.PI / 180,   // look down on the hands, since they are usually held palm-down
+  restY: 215, gainY: 1.2,     // palm height shown mid-screen, and vertical gain
+};
+const $ = id => document.getElementById(id);
+const canvas = $('c'), ctx = canvas.getContext('2d');
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+let W = 0, H = 0, M = 1, viewW = 0, background;
+
+function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  W = canvas.width = Math.max(1, Math.round(innerWidth * dpr));
+  H = canvas.height = Math.max(1, Math.round(innerHeight * dpr));
+  M = H / VIEW_H; viewW = W / M;
+  background = makeCanvas(W, H);
+  const g = background.getContext('2d');
+  const sky = g.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#4fb0dd'); sky.addColorStop(.75, '#b9e6f2');
+  g.fillStyle = sky; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#ffffff88';
+  for (const [x, y, s] of [[.2, .2, 1], [.72, .14, 1.3], [.9, .4, .7]])
+    for (const [dx, dy, r] of [[-.07, 0, .04], [0, -.02, .06], [.07, 0, .045]]) {
+      g.beginPath(); g.arc(W * x + dx * s * H, H * (y + dy * s), r * s * H, 0, 7); g.fill();
+    }
+  for (const [base, amp, freq, col] of [[.8, .05, 2.2, '#8fcf8a'], [.88, .04, 3.4, '#62b36b'], [.95, .02, 5, '#3f9457']]) {
+    g.fillStyle = col; g.beginPath(); g.moveTo(0, H);
+    for (let i = 0; i <= 80; i++) g.lineTo(W * i / 80, H * (base - amp * Math.sin(i / 80 * freq * Math.PI + freq)));
+    g.lineTo(W, H); g.fill();
+  }
+}
+addEventListener('resize', resize); resize();
+const sx = x => W / 2 + x * M, sy = y => H - y * M;
+
+// ---------- Bubbles ----------
+const filmSprites = [0, 70, 150, 230].map(hue => {
+  const c = makeCanvas(256, 256), g = c.getContext('2d');
+  const film = g.createConicGradient(0, 128, 128);
+  for (let i = 0; i <= 8; i++) film.addColorStop(i / 8, `hsl(${hue + Math.sin(i / 8 * Math.PI * 2) * 110},95%,72%)`);
+  g.fillStyle = film; g.beginPath(); g.arc(128, 128, 126, 0, 7); g.fill();
+  // Keep the colour near the rim: soap film looks clear in the middle.
+  g.globalCompositeOperation = 'destination-in';
+  const mask = g.createRadialGradient(128, 128, 0, 128, 128, 126);
+  mask.addColorStop(0, '#0001'); mask.addColorStop(.6, '#0003'); mask.addColorStop(.9, '#000a'); mask.addColorStop(1, '#000e');
+  g.fillStyle = mask; g.fillRect(0, 0, 256, 256);
+  return c;
+});
+let bubbles = [], drops = [], score = 0, playing = false;
+
+function addBubble(o = {}) {
+  const r = o.r || rand(TUNING.minR, TUNING.maxR);
+  bubbles.push({ x: rand(-.5, .5) * viewW, y: -r, vx: 0, vy: 0, age: 0, phase: rand(0, 7), spin: rand(-.5, .5),
+    rise: rand(16, 30) * (1.25 - r / 90), film: filmSprites[Math.random() * filmSprites.length | 0], ...o, r });
+}
+function pop(b) {
+  b.dead = true;
+  $('score').textContent = ++score;
+  popSound(b.r);
+  const n = 10 + b.r / 3 | 0;
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2, v = rand(50, 130);
+    drops.push({ x: b.x + Math.cos(a) * b.r, y: b.y + Math.sin(a) * b.r, vx: Math.cos(a) * v, vy: Math.sin(a) * v + 25,
+      r: rand(1, 2.8), life: rand(.35, .7), hue: rand(150, 340) });
+  }
+  drops.push({ ring: true, x: b.x, y: b.y, vx: 0, vy: 0, r: b.r, life: .22 });
+  if (b.r > TUNING.splitR) for (let i = 0; i < 3; i++) {
+    const a = i / 3 * Math.PI * 2 + rand(0, 2);
+    addBubble({ x: b.x + Math.cos(a) * b.r * .5, y: b.y + Math.sin(a) * b.r * .5, r: rand(TUNING.minR, 18),
+      vx: Math.cos(a) * 110, vy: Math.sin(a) * 110 });
+  }
+}
+function updateBubbles(dt) {
+  const target = clamp(Math.round(viewW * VIEW_H * TUNING.bubblesPerArea), 7, 26);
+  if (bubbles.length < target && Math.random() < dt * 4) addBubble();
+  for (const b of bubbles) {
+    b.age += dt;
+    for (const h of hands.values()) {   // a waving hand makes a little wind
+      const near = 1 - Math.hypot(b.x - h.px, b.y - h.py) / 130;
+      if (near > 0) { b.vx += h.vx * near * dt * 1.2; b.vy += h.vy * near * dt * 1.2; }
+    }
+    const drag = Math.exp(-dt * 1.6); b.vx *= drag; b.vy *= drag;
+    b.x += (b.vx + Math.sin(b.age * .9 + b.phase) * 9) * dt;
+    b.y += (b.vy + b.rise) * dt;
+    const edge = viewW / 2 - b.r;
+    if (b.x < -edge) { b.x = -edge; b.vx = Math.abs(b.vx); }
+    if (b.x > edge) { b.x = edge; b.vx = -Math.abs(b.vx); }
+    if (b.y > VIEW_H + b.r * 1.2 || b.y < -b.r * 3) b.dead = true;
+  }
+  for (const d of drops) { d.life -= dt; d.vy -= d.ring ? 0 : 260 * dt; d.x += d.vx * dt; d.y += d.vy * dt; if (d.ring) d.r += 90 * dt; }
+  drops = drops.filter(d => d.life > 0);
+}
+function drawBubble(b) {
+  const R = b.r * M * Math.min(1, .3 + b.age * 3), w = Math.sin(b.age * 3 + b.phase) * .035;
+  ctx.save(); ctx.translate(sx(b.x), sy(b.y)); ctx.scale(1 + w, 1 - w);
+  ctx.save(); ctx.rotate(b.age * b.spin + b.phase); ctx.drawImage(b.film, -R, -R, R * 2, R * 2); ctx.restore();
+  ctx.strokeStyle = '#ffffffb0'; ctx.lineWidth = Math.max(1, R * .03);
+  ctx.beginPath(); ctx.arc(0, 0, R * .97, 0, 7); ctx.stroke();
+  ctx.fillStyle = '#ffffffd8';
+  ctx.beginPath(); ctx.ellipse(-R * .42, -R * .48, R * .2, R * .11, -.75, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(R * .48, R * .5, R * .06, 0, 7); ctx.fill();
+  ctx.restore();
+}
+function drawDrops() {
+  for (const d of drops) {
+    ctx.globalAlpha = Math.min(1, d.life * 4);
+    ctx.beginPath(); ctx.arc(sx(d.x), sy(d.y), d.r * M, 0, 7);
+    if (d.ring) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * M; ctx.stroke(); }
+    else { ctx.fillStyle = `hsl(${d.hue},90%,82%)`; ctx.fill(); }
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- Hands ----------
+// Leap protocol v6: "hands" holds palms; "pointables" holds fingers linked by handId, type 0 (thumb) to 4 (pinky).
+const hands = new Map();
+const JOINTS = ['carpPosition', 'mcpPosition', 'pipPosition', 'dipPosition', 'btipPosition'];
+let lastHandAt = 0;
+
+function onFrame(f) {
+  if (!f.hands) return;
+  const now = performance.now();
+  for (const h of f.hands) {
+    const fingers = [];
+    for (const p of f.pointables || []) if (p.handId === h.id && !p.tool) fingers[p.type] = JOINTS.map(j => p[j]);
+    if ([0, 1, 2, 3, 4].some(i => !fingers[i] || fingers[i].some(q => !q))) continue;
+    const pts = [h.palmPosition, h.wrist, h.elbow, ...fingers.flat()].map(q => q.slice());
+    const hand = hands.get(h.id);
+    if (hand) { hand.target = pts; hand.seen = now; }
+    else hands.set(h.id, { target: pts, cur: pts.map(q => q.slice()), seen: now, left: h.type === 'left', vx: 0, vy: 0 });
+    lastHandAt = now;
+  }
+}
+function updateHands(dt, now) {
+  const k = 1 - Math.exp(-dt * 32);   // smooths the device's frame rate up to the display's
+  for (const [id, h] of hands) {
+    if (now - h.seen > 250) { hands.delete(id); continue; }
+    h.cur.forEach((q, i) => { for (let a = 0; a < 3; a++) q[a] += (h.target[i][a] - q[a]) * k; });
+    const palm = h.cur[0];
+    // The palm's travel is stretched to cover the screen; the hand's own shape is not.
+    const px = palm[0] * (viewW / 2) / TUNING.reachX, py = (palm[1] - TUNING.restY) * TUNING.gainY + VIEW_H / 2;
+    if (h.p) { h.vx += ((px - h.px) / dt - h.vx) * .3; h.vy += ((py - h.py) / dt - h.vy) * .3; }
+    h.px = px; h.py = py; h.prev = h.p;
+    const sin = Math.sin(TUNING.tilt), cos = Math.cos(TUNING.tilt);
+    h.p = h.cur.map(q => {
+      const dy = q[1] - palm[1], dz = q[2] - palm[2];
+      const z = palm[2] + dz * cos + dy * sin, s = TUNING.handScale * CAM / (CAM - clamp(z, -250, 220));
+      return { x: px + (q[0] - palm[0]) * s, y: py + (dy * cos - dz * sin) * s, z, s };
+    });
+  }
+}
+const joint = (h, finger, j) => h.p[3 + finger * 5 + j];
+
+function segDist(x, y, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, t = clamp(((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+  return Math.hypot(x - a.x - dx * t, y - a.y - dy * t);
+}
+// Depth is ignored on purpose: whatever looks touched on screen pops.
+function touches(h, b) {
+  if (Math.hypot(b.x - h.px, b.y - h.py) < b.r + 30 * h.p[0].s) return true;
+  for (let f = 0; f < 5; f++) {
+    for (let j = 1; j < 4; j++) if (segDist(b.x, b.y, joint(h, f, j), joint(h, f, j + 1)) < b.r + 9 * h.p[0].s) return true;
+    const i = 3 + f * 5 + 4;          // sweep the fingertip so fast swipes don't skip over bubbles
+    if (h.prev && segDist(b.x, b.y, h.prev[i], h.p[i]) < b.r + 9 * h.p[0].s) return true;
+  }
+  return false;
+}
+function strokePath(pts, width, color) {
+  ctx.strokeStyle = color; ctx.lineWidth = width * M; ctx.beginPath();
+  pts.forEach((p, i) => i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y)));
+  ctx.stroke();
+}
+function drawHand(h) {
+  const [fill, line, light] = h.left ? ['#ff9a76', '#a8432c', '#ffd0bb'] : ['#ffd35c', '#9a6a10', '#fff0b8'];
+  ctx.lineCap = ctx.lineJoin = 'round';
+  const wrist = h.p[1], elbow = h.p[2], s = h.p[0].s;
+  const cuff = { x: wrist.x + (elbow.x - wrist.x) * .35, y: wrist.y + (elbow.y - wrist.y) * .35 };
+  strokePath([wrist, cuff], 50 * s, '#2a6f93'); strokePath([wrist, cuff], 45 * s, '#4aa3cf');
+  const palm = [joint(h, 0, 1), joint(h, 1, 1), joint(h, 2, 1), joint(h, 3, 1), joint(h, 4, 1), joint(h, 4, 0)];
+  const drawPalm = (w, col) => {
+    ctx.fillStyle = ctx.strokeStyle = col; ctx.lineWidth = w * M; ctx.beginPath();
+    palm.forEach((p, i) => i ? ctx.lineTo(sx(p.x), sy(p.y)) : ctx.moveTo(sx(p.x), sy(p.y)));
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  };
+  const fingers = [0, 1, 2, 3, 4].map(f => [1, 2, 3, 4].map(j => joint(h, f, j)));
+  const width = f => (f[3].s * (f === fingers[0] ? 20 : f === fingers[4] ? 15 : 18));
+  fingers.sort((a, b) => a[3].z - b[3].z);   // nearest finger last
+  for (const f of fingers) strokePath(f, width(f) + 5 * s, line);
+  drawPalm(23 * s, line); drawPalm(18 * s, fill);
+  for (const f of fingers) {
+    strokePath(f.slice(1), width(f) + 5 * s, line); strokePath(f, width(f), fill);
+    strokePath(f.slice(1), width(f) * .22, light);
+    ctx.fillStyle = light;
+    ctx.beginPath(); ctx.arc(sx(f[3].x), sy(f[3].y), width(f) * .3 * M, 0, 7); ctx.fill();
+  }
+}
+
+// ---------- Mouse fallback ----------
+const mouse = { x: 0, y: 0, at: -1e9 };
+addEventListener('pointermove', e => {
+  const n = { x: (e.clientX / innerWidth - .5) * viewW, y: (1 - e.clientY / innerHeight) * VIEW_H };
+  if (playing && !hands.size) for (const b of bubbles)
+    if (!b.dead && b.age > .3 && segDist(b.x, b.y, performance.now() - mouse.at < 200 ? mouse : n, n) < b.r + 5) pop(b);
+  Object.assign(mouse, n, { at: performance.now() });
+  bubbles = bubbles.filter(b => !b.dead);
+});
+
+// ---------- Sound ----------
+let audio, muted = false, noise;
+function startAudio() {
+  if (audio) return audio.resume();
+  audio = new AudioContext();
+  noise = audio.createBuffer(1, audio.sampleRate * .05, audio.sampleRate);
+  const d = noise.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3;
+}
+function popSound(r) {
+  if (!audio || muted) return;
+  const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain(), n = audio.createBufferSource(), ng = audio.createGain();
+  const f = 11000 / (r + 8) * rand(.94, 1.06);   // small bubbles pop higher
+  o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 2.4, t + .07);
+  g.gain.setValueAtTime(.22, t); g.gain.exponentialRampToValueAtTime(.001, t + .1);
+  ng.gain.value = .12; n.buffer = noise;
+  o.connect(g).connect(audio.destination); n.connect(ng).connect(audio.destination);
+  o.start(t); o.stop(t + .11); n.start(t);
+}
+
+// ---------- Leap connection ----------
+let socket, connected = false;
+const sendFocus = () => { if (connected) socket.send(JSON.stringify({ focused: !document.hidden })); };
+function connect() {
+  socket = new WebSocket('ws://127.0.0.1:6437/v6.json');
+  socket.onopen = () => { connected = true; sendFocus(); };
+  socket.onmessage = e => onFrame(JSON.parse(e.data));
+  socket.onclose = () => { connected = false; setTimeout(connect, 2000); };
+}
+document.addEventListener('visibilitychange', sendFocus);
+connect();
+
+// ---------- Main loop ----------
+let last = performance.now();
+function tick(now) {
+  const dt = clamp((now - last) / 1000, .001, .05); last = now;
+  updateHands(dt, now); updateBubbles(dt);
+  if (playing) for (const h of hands.values()) for (const b of [...bubbles])
+    if (!b.dead && b.age > .3 && touches(h, b)) pop(b);
+  bubbles = bubbles.filter(b => !b.dead);
+
+  ctx.drawImage(background, 0, 0);
+  bubbles.forEach(drawBubble);
+  for (const h of hands.values()) drawHand(h);
+  drawDrops();
+  const mouseActive = now - mouse.at < 3000;
+  if (playing && !hands.size && mouseActive) {
+    ctx.fillStyle = '#ffd35c'; ctx.strokeStyle = '#9a6a10'; ctx.lineWidth = 2 * M;
+    ctx.beginPath(); ctx.arc(sx(mouse.x), sy(mouse.y), 6 * M, 0, 7); ctx.fill(); ctx.stroke();
+  }
+  const idle = playing && !mouseActive && now - lastHandAt > 3000;
+  $('hint').classList.toggle('on', idle);
+  if (idle) $('hint').textContent = connected ? 'Hold your hands above the Leap Motion' : 'Leap Motion service not found. Is leapd running?';
+  requestAnimationFrame(tick);
+}
+for (let i = 0; i < 10; i++) addBubble({ y: rand(20, VIEW_H) });
+requestAnimationFrame(tick);
+
+$('go').onclick = () => {
+  startAudio(); playing = true; lastHandAt = performance.now();
+  $('start').hidden = true; $('score').hidden = false; document.body.classList.add('playing');
+};
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'm') muted = !muted;
+  if (e.key === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+});
+</script>
+</body>
+</html>
