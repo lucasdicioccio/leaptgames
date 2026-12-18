@@ -1,4 +1,9 @@
-# Hand Games
+# Leapt Games
+
+*Leapt*, as in the past tense of Leap. The Leap Motion Controller once made it
+feel like the future had arrived: wave a hand in the air and the screen waved
+back. The company has moved on, but the little device still tracks every finger.
+These games are a way to take one out of the drawer and enjoy it again.
 
 Small games for kids, played with your hands over a Leap Motion Controller. There
 are no timers and no way to lose.
@@ -6,6 +11,12 @@ are no timers and no way to lose.
 - **Bubble Garden:** touch soap bubbles to pop them. Big ones burst into small ones.
 - **Lantern Night:** each hand holds a leaf. Bounce the firefly off it to light all
   the lanterns, and tilt your hand to aim.
+
+| Bubble Garden | Lantern Night |
+|---|---|
+| ![Two cartoon hands popping soap bubbles over green hills](docs/screenshots/bubble-garden.png) | ![Two hands holding leaves, bouncing fireflies up to paper lanterns in a night sky](docs/screenshots/lantern-night.png) |
+
+![The game menu: Leapt Games, with a card for each game](docs/screenshots/menu.png)
 
 ## Play
 
